@@ -507,7 +507,7 @@ class GrootSimPolicy(BaseGrootSimPolicy):
         relative_action = self.train_cfg.get('relative_action', False)
         relative_action_per_horizon = self.train_cfg.get('relative_action_per_horizon', False)
         relative_action_keys = self.train_cfg.get('relative_action_keys', [])
-        print("relative_action_per_horizon", relative_action_per_horizon)
+        # print("relative_action_per_horizon", relative_action_per_horizon)
         if (relative_action or relative_action_per_horizon) and relative_action_keys and obs is not None:
             for key in relative_action_keys:
                 action_key = f"action.{key}"
@@ -562,7 +562,7 @@ class GrootSimPolicy(BaseGrootSimPolicy):
                     last_state = np.expand_dims(last_state, axis=-2)  # Add horizon dimension
                 
                 # Add state to relative action to get absolute action
-                print("last_state", last_state.shape, "unnormalized_action[action_key]", unnormalized_action[action_key].shape)
+                # print("last_state", last_state.shape, "unnormalized_action[action_key]", unnormalized_action[action_key].shape)
                 unnormalized_action[action_key] = unnormalized_action[action_key] + last_state
         
         batch.act = unnormalized_action
