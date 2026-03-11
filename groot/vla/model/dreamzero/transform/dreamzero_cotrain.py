@@ -43,7 +43,7 @@ class HuggingfaceTokenizer:
         self.clean = clean
 
         # init tokenizer
-        self.tokenizer = AutoTokenizer.from_pretrained(name, **kwargs)
+        self.tokenizer = AutoTokenizer.from_pretrained(name, local_files_only=True, **kwargs)
         self.vocab_size = self.tokenizer.vocab_size
 
     def __call__(self, sequence, **kwargs):
@@ -160,7 +160,7 @@ def collate(features: List[dict], tokenizer: AutoTokenizer, num_views=3, embodim
 
 
 class DefaultDataCollator(DataCollatorMixin):
-    def __init__(self, tokenizer_path: str="google/umt5-xxl", max_length: int=512, num_views: int=1, embodiment_tag_mapping=None):
+    def __init__(self, tokenizer_path: str="/mnt/project_rlinf/liyanghao/data/models/DreamZero-DROID/google/umt5-xxl", max_length: int=512, num_views: int=1, embodiment_tag_mapping=None):
         super().__init__()
         self.tokenizer = HuggingfaceTokenizer(name=tokenizer_path, seq_len=max_length, clean='whitespace')
         self.num_views = num_views
@@ -211,10 +211,7 @@ class DreamTransform(InvertibleModalityTransform):
     num_views: int = 3
 
     # Add tokenizer attribute
-    tokenizer_path: str = Field(
-        default="google/umt5-xxl",
-        description="Path to the tokenizer."
-    )
+    tokenizer_path: str = "/mnt/project_rlinf/liyanghao/data/models/DreamZero-DROID/google/umt5-xxl"
     _tokenizer: Optional[HuggingfaceTokenizer] = PrivateAttr(default=None)
     
     def __init__(self, **kwargs):
