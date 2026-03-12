@@ -886,9 +886,11 @@ class WANPolicyHead(ActionHead):
         ]
         ops = send_ops + recv_ops
 
+        torch.cuda.nvtx.range_push(f"communication")
         reqs = dist.batch_isend_irecv(ops)
         for req in reqs:
             req.wait()
+        torch.cuda.nvtx.range_pop()
 
         output_predictions: list[tuple[torch.Tensor, torch.Tensor] | None] = [None for _ in range(self.ip_size)]
         output_predictions[self.ip_rank] = tuple(my_predictions)

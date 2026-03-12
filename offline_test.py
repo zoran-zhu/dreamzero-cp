@@ -104,10 +104,17 @@ def main(args: Args) -> None:
 
     if rank == 0:
         for i in range(len(obs_list)):
+            if i == 11:
+                torch.cuda.cudart().cudaProfilerStart()
+            if i >= 11:
+                torch.cuda.nvtx.range_push(f"round_{i}")
             obs = obs_list[i]
             wrapper_policy.infer(obs)
+            if i >= 11:
+                torch.cuda.nvtx.range_pop()
             logging.info(f"========== {i} / {len(obs_list)} inference complete ==========")
         
+        torch.cuda.cudart().cudaProfilerStop()
         shutdown_tensor = torch.ones(1, dtype=torch.int32, device='cpu')
         dist.broadcast(shutdown_tensor, src=0, group=signal_group)
     else:
