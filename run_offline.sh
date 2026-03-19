@@ -1,4 +1,5 @@
-NSYS=1
+NSYS="${NSYS:-0}"
+DISABLE_TORCH_COMPILE="${DISABLE_TORCH_COMPILE:-0}"
 
 NSYS_CMD="
     nsys profile \
@@ -12,10 +13,11 @@ NSYS_CMD="
     --capture-range-end=stop \
 "
 
-CMD="python -m torch.distributed.run --standalone --nproc_per_node=2 offline_test.py --enable-dit-cache --model-path /mnt/project_rlinf/liyanghao/data/models/DreamZero-DROID"
+CMD="env DISABLE_TORCH_COMPILE=${DISABLE_TORCH_COMPILE} python -m torch.distributed.run --standalone --nproc_per_node=2 offline_test.py --enable-dit-cache --model-path /mnt/project_rlinf/liyanghao/data/models/DreamZero-DROID"
 
 if [ "$NSYS" = "1" ]; then
-    $NSYS_CMD $CMD
-else
-    $CMD
+    CMD="${NSYS_CMD} ${CMD}"
 fi
+
+echo $CMD
+$CMD

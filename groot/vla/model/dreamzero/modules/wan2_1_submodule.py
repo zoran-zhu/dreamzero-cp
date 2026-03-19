@@ -353,7 +353,7 @@ class WanI2VCrossAttention(WanSelfAttention):
 
         k_img = self.norm_k_img(self.k_img(context_img)).view(b, -1, n, d)
         v_img = self.v_img(context_img).view(b, -1, n, d)
-        torch.cuda.nvtx.range_push(f"cross_attention_text{q.shape[1]} {k_img.shape[1]}")
+        torch.cuda.nvtx.range_push(f"cross_attention_img{q.shape[1]} {k_img.shape[1]}")
         img_x = flash_attention(q, k_img, v_img, k_lens=None)
         torch.cuda.nvtx.range_pop()
 
