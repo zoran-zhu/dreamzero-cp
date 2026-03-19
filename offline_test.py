@@ -49,7 +49,7 @@ def main(args: Args) -> None:
     os.environ["ENABLE_DIT_CACHE"] = "true" if args.enable_dit_cache else "false"
 
     # Use TE cuDNN backend for attention.
-    os.environ["ATTENTION_BACKEND"] = "TE"
+    os.environ["ATTENTION_BACKEND"] = "FA3"
 
     os.environ["HF_HUB_OFFLINE"] = "1"
 

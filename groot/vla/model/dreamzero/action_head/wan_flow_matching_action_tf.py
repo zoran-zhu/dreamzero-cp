@@ -1077,6 +1077,7 @@ class WANPolicyHead(ActionHead):
 
         start_kv_event.record()
 
+        torch.cuda.nvtx.range_push("update kv cache")
         if self.current_start_frame == 0:
             timestep = torch.ones([batch_size, 1], device=noise_obs.device, dtype=torch.int64) * 0
             self._run_diffusion_steps(
@@ -1126,6 +1127,7 @@ class WANPolicyHead(ActionHead):
                 ),
             )
 
+        torch.cuda.nvtx.range_pop()
         end_kv_event.record()
 
         noisy_input = noise_obs
@@ -1185,6 +1187,7 @@ class WANPolicyHead(ActionHead):
             # check if we need to run the DIT step
             should_run_model = self.should_run_model(index, current_timestep, prev_predictions)
             if should_run_model:
+                torch.cuda.nvtx.range_push(f"diffusion_step_{index}")
                 dit_compute_steps += 1
                 if self.current_start_frame + self.num_frame_per_block <= self.ys.shape[2]:
                     y = self.ys[:, :, self.current_start_frame : self.current_start_frame + self.num_frame_per_block]
@@ -1208,6 +1211,7 @@ class WANPolicyHead(ActionHead):
                         update_kv_cache=False,
                     ),
                 )
+                torch.cuda.nvtx.range_pop()
                 flow_pred_cond, flow_pred_cond_action = predictions[0]
                 flow_pred_uncond, flow_pred_uncond_action = predictions[1]
 

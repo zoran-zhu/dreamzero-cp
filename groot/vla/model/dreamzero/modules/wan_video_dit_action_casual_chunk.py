@@ -1008,6 +1008,7 @@ class CausalWanSelfAttention(nn.Module):
         else:
             action_state_index = (current_start_frame - 1) // self.num_frame_per_block
 
+            torch.cuda.nvtx.range_push("Apply RoPE")
             roped_query = causal_rope_action_apply(
                 x=q,
                 freqs=freqs,
@@ -1028,6 +1029,7 @@ class CausalWanSelfAttention(nn.Module):
                 num_state_per_block=self.num_state_per_block,
                 action_state_index=action_state_index,
             ).type_as(v)
+            torch.cuda.nvtx.range_pop()
 
             # split roped_query and roped_action_query (the last action_register_length tokens)
             roped_action_query: torch.Tensor | None = None
@@ -1162,6 +1164,7 @@ class CausalWanAttentionBlock(nn.Module):
         e = (self.modulation.unsqueeze(1) + e).chunk(6, dim=2)
 
         # self-attention
+        torch.cuda.nvtx.range_push("self_attn")
         y, updated_kv_cache = self.self_attn(
             x=(self.norm1(x) * (1 + e[1].squeeze(2)) + e[0].squeeze(2)),
             freqs=freqs,
@@ -1172,8 +1175,10 @@ class CausalWanAttentionBlock(nn.Module):
             is_tf=is_tf,
             current_start_frame=current_start_frame,
         )
+        torch.cuda.nvtx.range_pop()
         x = x + (y * e[2].squeeze(2))
 
+        torch.cuda.nvtx.range_push("cross_attn_ffn")
         # cross-attention & ffn function
         def cross_attn_ffn(x, context, e):
             x = x + self.cross_attn(self.norm3(x), context)
@@ -1184,6 +1189,7 @@ class CausalWanAttentionBlock(nn.Module):
             return x
 
         x = cross_attn_ffn(x, context, e)
+        torch.cuda.nvtx.range_pop()
         return x, updated_kv_cache
 
 
@@ -1923,6 +1929,7 @@ class CausalWanModel(ModelMixin, ConfigMixin):
             start_frame=current_start_frame,
         )
 
+        torch.cuda.nvtx.range_push("forward_blocks")
         x_video, action_noise_pred, updated_kv_caches = self._forward_blocks(
             x=x,
             seq_len=seq_len,
@@ -1937,6 +1944,7 @@ class CausalWanModel(ModelMixin, ConfigMixin):
             kv_cache=kv_cache,
             current_start_frame=current_start_frame,
         )
+        torch.cuda.nvtx.range_pop()
 
         # Copy the updated KV caches back to the original KV cache.
         x_video = x_video.clone()

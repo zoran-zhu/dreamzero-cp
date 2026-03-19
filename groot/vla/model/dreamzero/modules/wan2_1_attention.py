@@ -125,7 +125,7 @@ def flash_attention(
             max_seqlen_k=lk,
             softmax_scale=softmax_scale,
             causal=causal,
-            deterministic=deterministic)[0].unflatten(0, (b, lq))
+            deterministic=deterministic).unflatten(0, (b, lq))
     elif FLASH_ATTN_2_AVAILABLE:
         x = flash_attn.flash_attn_varlen_func(
             q=q,
@@ -254,7 +254,8 @@ class AttentionModule(torch.nn.Module):
                 q: torch.Tensor, k: torch.Tensor, v: torch.Tensor,
                 q_lens: Optional[torch.Tensor], k_lens: Optional[torch.Tensor],
             ) -> torch.Tensor:
-                return flash_attention(
+                torch.cuda.nvtx.range_push(f"FlashAttention_{q.shape[1]}_{k.shape[1]}")
+                ret = flash_attention(
                     q=q, k=k, v=v,
                     q_lens=q_lens, k_lens=k_lens,
                     dropout_p=dropout_p,
@@ -266,6 +267,8 @@ class AttentionModule(torch.nn.Module):
                     dtype=dtype,
                     version=3 if backend == "FA3" else 2,
                 )
+                torch.cuda.nvtx.range_pop()
+                return ret
             self.attn_func = _flash_attn_impl
 
         else:
