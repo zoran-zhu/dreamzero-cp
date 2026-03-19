@@ -12,6 +12,7 @@ from groot.vla.model.dreamzero.modules.attention import flash_attention
 __all__ = ['WanModel']
 
 ENABLE_TENSORRT = os.getenv("ENABLE_TENSORRT", "False").lower() == "true"
+DISABLE_TORCH_COMPILE = os.getenv("DISABLE_TORCH_COMPILE", "0") == "1"
 
 def sinusoidal_embedding_1d(dim: int, position: torch.Tensor) -> torch.Tensor:
     # preprocess
@@ -347,15 +348,20 @@ class WanI2VCrossAttention(WanSelfAttention):
             # compute query, key, value   
             k = self.norm_k(self.k(context)).view(b, -1, n, d)
             v = self.v(context).view(b, -1, n, d)
-        torch.cuda.nvtx.range_push(f"cross_attention_text{q.shape[1]} {k.shape[1]}")
+        
+        if DISABLE_TORCH_COMPILE:
+            torch.cuda.nvtx.range_push(f"cross_attention_text{q.shape[1]} {k.shape[1]}")
         x = flash_attention(q, k, v, k_lens=None)
-        torch.cuda.nvtx.range_pop()
+        if DISABLE_TORCH_COMPILE:
+            torch.cuda.nvtx.range_pop()
 
         k_img = self.norm_k_img(self.k_img(context_img)).view(b, -1, n, d)
         v_img = self.v_img(context_img).view(b, -1, n, d)
-        torch.cuda.nvtx.range_push(f"cross_attention_img{q.shape[1]} {k_img.shape[1]}")
+        if DISABLE_TORCH_COMPILE:
+            torch.cuda.nvtx.range_push(f"cross_attention_img{q.shape[1]} {k_img.shape[1]}")
         img_x = flash_attention(q, k_img, v_img, k_lens=None)
-        torch.cuda.nvtx.range_pop()
+        if DISABLE_TORCH_COMPILE:
+            torch.cuda.nvtx.range_pop()
 
         # output
         x = x.flatten(2)

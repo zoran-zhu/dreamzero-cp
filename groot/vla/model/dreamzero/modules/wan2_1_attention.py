@@ -34,6 +34,7 @@ except ModuleNotFoundError:
 
 import warnings
 
+DISABLE_TORCH_COMPILE = os.getenv("DISABLE_TORCH_COMPILE", "0") == "1"
 
 def flash_attention(
     q: torch.Tensor,
@@ -254,7 +255,8 @@ class AttentionModule(torch.nn.Module):
                 q: torch.Tensor, k: torch.Tensor, v: torch.Tensor,
                 q_lens: Optional[torch.Tensor], k_lens: Optional[torch.Tensor],
             ) -> torch.Tensor:
-                torch.cuda.nvtx.range_push(f"FlashAttention_{q.shape[1]}_{k.shape[1]}")
+                if DISABLE_TORCH_COMPILE:
+                    torch.cuda.nvtx.range_push(f"self_attention_{q.shape[1]}_{k.shape[1]}")
                 ret = flash_attention(
                     q=q, k=k, v=v,
                     q_lens=q_lens, k_lens=k_lens,
@@ -267,7 +269,8 @@ class AttentionModule(torch.nn.Module):
                     dtype=dtype,
                     version=3 if backend == "FA3" else 2,
                 )
-                torch.cuda.nvtx.range_pop()
+                if DISABLE_TORCH_COMPILE:
+                    torch.cuda.nvtx.range_pop()
                 return ret
             self.attn_func = _flash_attn_impl
 
