@@ -16,11 +16,14 @@ import torch.distributed as dist
 from socket_test_optimized_AR import ARDroidRoboarenaPolicy, Args, init_mesh
 from test_client_AR import load_camera_frames, build_frame_schedule, _make_obs_from_video
 
+logger = logging.getLogger(__name__)
+
 if os.environ.get("DISABLE_TORCH_COMPILE", "0") == "1":
     import torch._dynamo
     torch._dynamo.config.disable = True
-
-logger = logging.getLogger(__name__)
+    logger.info(f"!!! torch compile is disabled !!!")
+else:
+    logger.info(f"!!! torch compile is enabled !!!")
 
 def prepare_observations() -> list[dict]:
     camera_frames = load_camera_frames()
