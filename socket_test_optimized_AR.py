@@ -39,6 +39,8 @@ class Args:
     enable_dit_cache: bool = False
     index: int = 0
     max_chunk_size: int | None = None  # If None, use config value. Otherwise override max_chunk_size for inference.
+    context_model_parallel_size: int = 1
+    cfg_model_parallel_size: int = 2
 
 
 class ARDroidRoboarenaPolicy:

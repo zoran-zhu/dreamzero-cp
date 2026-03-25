@@ -16,6 +16,8 @@ import torch.distributed as dist
 from socket_test_optimized_AR import ARDroidRoboarenaPolicy, Args, init_mesh
 from test_client_AR import load_camera_frames, build_frame_schedule, _make_obs_from_video
 
+from groot.vla.distributed.parallel_state import initialize_model_parallel
+
 logger = logging.getLogger(__name__)
 
 if os.environ.get("DISABLE_TORCH_COMPILE", "0") == "1":
@@ -69,6 +71,8 @@ def main(args: Args) -> None:
 
     device_mesh = init_mesh()
     rank = dist.get_rank()
+
+    initialize_model_parallel(context_model_parallel_size=args.context_model_parallel_size, cfg_model_parallel_size=args.cfg_model_parallel_size)
 
     if rank == 0:
         obs_list = prepare_observations()
