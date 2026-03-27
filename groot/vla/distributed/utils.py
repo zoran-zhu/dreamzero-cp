@@ -39,8 +39,9 @@ def initialize_context_parallel_metadata(s: int, a: int, n: int=40, d: int=128):
     full_context_kv = torch.zeros(size=[2, 2, full_seq_len, num_heads, head_dim], device=torch.cuda.current_device())
 
 def gather_full_context_parallel_kv(k: torch.Tensor, v: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    assert full_context_kv is not None
-    assert parallel_state._CONTEXT_PARALLEL_NCCL_COMM is not None
-    parallel_state._CONTEXT_PARALLEL_NCCL_COMM.all_gather(full_context_kv[0], k)
-    parallel_state._CONTEXT_PARALLEL_NCCL_COMM.all_gather(full_context_kv[1], v)
-    return full_context_kv[0], full_context_kv[1]
+    comm = parallel_state._CONTEXT_PARALLEL_NCCL_COMM
+    assert comm is not None
+    shape = [parallel_state.get_context_parallel_size()] + list(k.shape)
+    full_k = comm.all_gather(k).reshape(shape)
+    full_v = comm.all_gather(v).reshape(shape)
+    return full_k, full_v

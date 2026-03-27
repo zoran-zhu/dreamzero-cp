@@ -12,6 +12,7 @@ import os
 import platform
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
+from torch.utils.cpp_extension import load
 
 logger = logging.getLogger(__name__)
 
@@ -446,11 +447,28 @@ class PyNcclCommunicator:
 
         self.device = device
 
+        this_dir = os.path.dirname(os.path.abspath(__file__))
+        sources = [
+            os.path.join(this_dir, "nccl_wrapper.cpp"),
+        ]
+
+        load(
+            name="nccl_wrapper",
+            sources=sources,
+            extra_cflags=["-O3"],
+            extra_include_paths=["/usr/local/cuda/include"],
+            extra_ldflags=["-L/usr/local/cuda/lib64", "-lnccl", "-lcudart", "-lc10_cuda"],
+            verbose=True,
+            is_python_module=False,
+        )
+
         with torch.cuda.device(device):
             self.comm: ncclComm_t = self.nccl.ncclCommInitRank(
                 self.world_size, self.unique_id, self.rank
             )
             self.stream = torch.cuda.current_stream()
+
+            self.comm_int = self.comm.value
 
             # A small all_reduce for warmup.
             data = torch.zeros(1, device=device)
@@ -458,7 +476,7 @@ class PyNcclCommunicator:
             self.stream.synchronize()
             del data
 
-        self.disabled = True
+        assert not self.disabled
 
     def all_reduce(
         self, tensor: torch.Tensor, op: ReduceOp = ReduceOp.SUM, stream=None
@@ -469,36 +487,25 @@ class PyNcclCommunicator:
             f"this nccl communicator is created to work on {self.device}, "
             f"but the input tensor is on {tensor.device}"
         )
-        if stream is None:
-            stream = self.stream
-        self.nccl.ncclAllReduce(
-            buffer_type(tensor.data_ptr()),
-            buffer_type(tensor.data_ptr()),
-            tensor.numel(),
-            ncclDataTypeEnum.from_torch(tensor.dtype),
-            ncclRedOpTypeEnum.from_torch(op),
-            self.comm,
-            cudaStream_t(stream.cuda_stream),
+        torch.ops.nccl_wrapper.all_reduce(
+            tensor,
+            tensor,
+            self.comm_int,
         )
 
     def all_gather(
-        self, output_tensor: torch.Tensor, input_tensor: torch.Tensor, stream=None
-    ):
+        self, input_tensor: torch.Tensor, stream=None
+    ) -> torch.Tensor:
         if self.disabled:
             return
         assert input_tensor.device == self.device, (
             f"this nccl communicator is created to work on {self.device}, "
             f"but the input tensor is on {input_tensor.device}"
         )
-        if stream is None:
-            stream = self.stream
-        self.nccl.ncclAllGather(
-            buffer_type(input_tensor.data_ptr()),
-            buffer_type(output_tensor.data_ptr()),
-            input_tensor.numel(),
-            ncclDataTypeEnum.from_torch(input_tensor.dtype),
-            self.comm,
-            cudaStream_t(stream.cuda_stream),
+        return torch.ops.nccl_wrapper.all_gather(
+            input_tensor,
+            self.world_size,
+            self.comm_int,
         )
 
     def reduce_scatter(
