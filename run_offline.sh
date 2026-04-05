@@ -1,8 +1,9 @@
 NSYS="${NSYS:-0}"
 DISABLE_TORCH_COMPILE="${DISABLE_TORCH_COMPILE:-0}"
 
-CP="${CP:-2}"
-CFG="${CFG:-1}"
+CP="${CP:-1}"
+CFG="${CFG:-2}"
+NGPU="${NGPU:-$((CP * CFG))}"
 
 NSYS_CMD="
     nsys profile \
@@ -17,7 +18,7 @@ NSYS_CMD="
 "
 
 CMD="\
-    env DISABLE_TORCH_COMPILE=${DISABLE_TORCH_COMPILE} python -m torch.distributed.run --standalone --nproc_per_node=2 \
+    env DISABLE_TORCH_COMPILE=${DISABLE_TORCH_COMPILE} python -m torch.distributed.run --standalone --nproc_per_node=${NGPU} \
     offline_test.py \
     --enable-dit-cache \
     --model-path /mnt/project_rlinf/liyanghao/data/models/DreamZero-DROID \

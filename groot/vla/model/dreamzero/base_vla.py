@@ -11,6 +11,8 @@ from transformers import AutoConfig, AutoModel, PretrainedConfig, PreTrainedMode
 from transformers.feature_extraction_utils import BatchFeature
 import tree
 
+from groot.vla.model.dreamzero.action_head.wan_flow_matching_action_tf import rank_print
+
 BACKBONE_FEATURE_KEY = "backbone_features"
 ACTION_KEY = "action_pred"
 LOSS_KEY = "loss"
@@ -290,7 +292,7 @@ class VLA(PreTrainedModel):
             shard_files = sorted(set(index["weight_map"].values()))
             for shard_file in shard_files:
                 shard_path = os.path.join(pretrained_model_name_or_path, shard_file)
-                print(f"Loading shard: {shard_path}")
+                rank_print(f"Loading shard: {shard_path}")
                 shard_state_dict = load_file(shard_path)
                 missing_keys, unexpected_keys = model.load_state_dict(shard_state_dict, strict=False)
                 if missing_keys:
@@ -301,22 +303,22 @@ class VLA(PreTrainedModel):
                 del shard_state_dict
                 gc.collect()
             if missing_keys_accum:
-                print(f"Missing keys when loading sharded pretrained weights: {sorted(missing_keys_accum)} ... total={len(missing_keys_accum)}")
+                rank_print(f"Missing keys when loading sharded pretrained weights: {sorted(missing_keys_accum)} ... total={len(missing_keys_accum)}")
             if unexpected_keys_accum:
-                print(f"Unexpected keys when loading sharded pretrained weights: {sorted(unexpected_keys_accum)} ... total={len(unexpected_keys_accum)}")
+                rank_print(f"Unexpected keys when loading sharded pretrained weights: {sorted(unexpected_keys_accum)} ... total={len(unexpected_keys_accum)}")
             if not missing_keys_accum and not unexpected_keys_accum:
-                print("Successfully loaded pretrained base weights (sharded)")
+                rank_print("Successfully loaded pretrained base weights (sharded)")
         elif os.path.exists(safetensors_path):
             # Handle single safetensors file
-            print(f"Loading weights from safetensors: {safetensors_path}")
+            rank_print(f"Loading weights from safetensors: {safetensors_path}")
             state_dict = load_file(safetensors_path)
             missing_keys, unexpected_keys = model.load_state_dict(state_dict, strict=False)
             if missing_keys:
-                print(f"Missing keys when loading pretrained weights: {missing_keys}")
+                rank_print(f"Missing keys when loading pretrained weights: {missing_keys}")
             if unexpected_keys:
-                print(f"Unexpected keys when loading pretrained weights: {unexpected_keys}")
+                rank_print(f"Unexpected keys when loading pretrained weights: {unexpected_keys}")
             if not missing_keys and not unexpected_keys:
-                print("Successfully loaded pretrained base weights")
+                rank_print("Successfully loaded pretrained base weights")
         else:
             raise FileNotFoundError(
                 f"No weights found at '{pretrained_model_name_or_path}'. "
@@ -324,14 +326,14 @@ class VLA(PreTrainedModel):
             )
 
         if lora_weights_path is not None:
-            print(f"Loading LoRA weights from: {lora_weights_path}")
+            rank_print(f"Loading LoRA weights from: {lora_weights_path}")
             model.load_lora_weight(lora_weights_path)
         else:
             if hasattr(model, 'action_head') and hasattr(model.action_head, 'inject_lora_after_loading') and model.action_head.config.defer_lora_injection:
-                print("Injecting LoRA adapters into action_head after loading pretrained weights")
+                rank_print("Injecting LoRA adapters into action_head after loading pretrained weights")
                 model.action_head.inject_lora_after_loading()
         
-        print(f"{cls}\n")
+        rank_print(f"{cls}\n")
         return model
 
     @classmethod
@@ -342,7 +344,7 @@ class VLA(PreTrainedModel):
         from safetensors.torch import load_file
         import os
         import json
-        print("loading lora@@@@@")
+        rank_print("loading lora@@@@@")
 
         # Check for different checkpoint formats
         safetensors_path = os.path.join(pretrained_model_name_or_path, "model.safetensors")
@@ -351,7 +353,7 @@ class VLA(PreTrainedModel):
         state_dict = {}
         if os.path.exists(safetensors_index_path):
             # Handle sharded safetensors
-            print(f"Loading sharded safetensors using index: {safetensors_index_path}")
+            rank_print(f"Loading sharded safetensors using index: {safetensors_index_path}")
             
             with open(safetensors_index_path, 'r') as f:
                 index = json.load(f)
@@ -359,22 +361,22 @@ class VLA(PreTrainedModel):
             # Load each shard
             for shard_file in set(index["weight_map"].values()):
                 shard_path = os.path.join(pretrained_model_name_or_path, shard_file)
-                print(f"Loading shard: {shard_path}")
+                rank_print(f"Loading shard: {shard_path}")
                 shard_state_dict = load_file(shard_path)
                 state_dict.update(shard_state_dict)
                 
         elif os.path.exists(safetensors_path):
             # Handle single safetensors file
-            print(f"Loading weights from safetensors: {safetensors_path}")
+            rank_print(f"Loading weights from safetensors: {safetensors_path}")
             state_dict.update(load_file(safetensors_path))
         
         # Load config
-        print("loading config@@")
+        rank_print("loading config@@")
         config_path = os.path.join(pretrained_model_name_or_path, "config.json")
         with open(config_path, "r") as f:
             config_dict = json.load(f)
         config = VLAConfig(**config_dict)
-        print("loading model")
+        rank_print("loading model")
 
         # Disable defer_lora_injection so LoRA layers are created during init,
         # matching the PEFT key hierarchy (base_model.model.*) in the checkpoint.
@@ -382,11 +384,11 @@ class VLA(PreTrainedModel):
         inner = ah_cfg.get('config', ah_cfg) if isinstance(ah_cfg.get('config'), dict) else ah_cfg
         if 'defer_lora_injection' in inner:
             inner['defer_lora_injection'] = False
-            print("defer_lora_injection disabled for load_lora")
+            rank_print("defer_lora_injection disabled for load_lora")
         # Enable component loading so DiT base weights are loaded from pretrained
         if 'skip_component_loading' in inner:
             inner['skip_component_loading'] = False
-            print("skip_component_loading disabled for load_lora")
+            rank_print("skip_component_loading disabled for load_lora")
 
         # Instantiate model (LoRA layers now exist from init)
         model = cls(config)
@@ -394,20 +396,20 @@ class VLA(PreTrainedModel):
         # Remove .base_layer from keys if present
         has_base_layer = any(".base_layer." in key for key in state_dict.keys())
         if has_base_layer:
-            print("Removing '.base_layer' from state dict keys")
+            rank_print("Removing '.base_layer' from state dict keys")
             state_dict = {k.replace(".base_layer.", "."): v for k, v in state_dict.items()}
 
         # Load weights
         missing_keys, unexpected_keys = model.load_state_dict(state_dict, strict=False)
             
         if missing_keys:
-            print(f"Missing keys when loading pretrained weights: {missing_keys}")
+            rank_print(f"Missing keys when loading pretrained weights: {missing_keys}")
         if unexpected_keys:
-            print(f"Unexpected keys when loading pretrained weights: {unexpected_keys}")
+            rank_print(f"Unexpected keys when loading pretrained weights: {unexpected_keys}")
         
-        print("Successfully loaded pretrained weights")
+        rank_print("Successfully loaded pretrained weights")
 
-        print(f"{cls}\n")
+        rank_print(f"{cls}\n")
         return model
 
     def load_lora_weight(self, pretrained_model_name_or_path: str):
@@ -416,7 +418,7 @@ class VLA(PreTrainedModel):
         import os
         import json
         
-        print(f"Loading LoRA weights from {pretrained_model_name_or_path}")
+        rank_print(f"Loading LoRA weights from {pretrained_model_name_or_path}")
         
         # Check for different checkpoint formats
         safetensors_path = os.path.join(pretrained_model_name_or_path, "model.safetensors")
@@ -425,7 +427,7 @@ class VLA(PreTrainedModel):
         state_dict = {}
         if os.path.exists(safetensors_index_path):
             # Handle sharded safetensors
-            print(f"Loading sharded safetensors using index: {safetensors_index_path}")
+            rank_print(f"Loading sharded safetensors using index: {safetensors_index_path}")
             
             with open(safetensors_index_path, 'r') as f:
                 index = json.load(f)
@@ -433,18 +435,18 @@ class VLA(PreTrainedModel):
             # Load each shard
             for shard_file in set(index["weight_map"].values()):
                 shard_path = os.path.join(pretrained_model_name_or_path, shard_file)
-                print(f"Loading shard: {shard_path}")
+                rank_print(f"Loading shard: {shard_path}")
                 shard_state_dict = load_file(shard_path)
                 state_dict.update(shard_state_dict)
                 
         elif os.path.exists(safetensors_path):
             # Handle single safetensors file
-            print(f"Loading weights from safetensors: {safetensors_path}")
+            rank_print(f"Loading weights from safetensors: {safetensors_path}")
             state_dict.update(load_file(safetensors_path))
         else:
             raise FileNotFoundError(f"No valid checkpoint found at {pretrained_model_name_or_path}")
         
-        print("Loading LoRA weights into existing model")
+        rank_print("Loading LoRA weights into existing model")
 
         def rewrite_lora_state_dict_keys(state_dict, pattern, repl):
             new_state_dict = {}
@@ -456,26 +458,26 @@ class VLA(PreTrainedModel):
         has_target_pattern = any("action_head.model.base_model.model" in key for key in state_dict.keys())
         
         if not has_target_pattern:
-            print("Rewriting LoRA state dict keys from 'action_head.model' to 'action_head.model.base_model.model'")
+            rank_print("Rewriting LoRA state dict keys from 'action_head.model' to 'action_head.model.base_model.model'")
             state_dict = rewrite_lora_state_dict_keys(
                 state_dict,
                 pattern="action_head.model",
                 repl="action_head.model.base_model.model",
             )
         else:
-            print("State dict already has 'action_head.model.base_model.model' pattern, skipping key rewrite")
+            rank_print("State dict already has 'action_head.model.base_model.model' pattern, skipping key rewrite")
         
         # Load only the weights into the existing model
         missing_keys, unexpected_keys = self.load_state_dict(state_dict, strict=False)
         
-        print("Successfully loaded LoRA state dict")
+        rank_print("Successfully loaded LoRA state dict")
             
         if missing_keys:
-            print(f"Missing keys when loading LoRA weights: {missing_keys}")
+            rank_print(f"Missing keys when loading LoRA weights: {missing_keys}")
         if unexpected_keys:
-            print(f"Unexpected keys when loading LoRA weights: {unexpected_keys}")
+            rank_print(f"Unexpected keys when loading LoRA weights: {unexpected_keys}")
         
-        print("Successfully loaded LoRA weights")
+        rank_print("Successfully loaded LoRA weights")
 
     @classmethod
     def from_config_with_lora_weights(
@@ -484,11 +486,11 @@ class VLA(PreTrainedModel):
         pretrained_model_path: str,
     ):
         """Create VLA model from config and then load LoRA weights from pretrained model."""
-        print(f"Creating VLA model from config and loading LoRA weights from {pretrained_model_path}")
+        rank_print(f"Creating VLA model from config and loading LoRA weights from {pretrained_model_path}")
         
         # 1. Create model from config (similar to vla.yaml)
         model = cls(config)
-        print("Model created from config")
+        rank_print("Model created from config")
         
         # 2. Load LoRA weights into the created model
         model.load_lora_weight(pretrained_model_path)
@@ -506,7 +508,7 @@ class VLA(PreTrainedModel):
         from safetensors.torch import load_file
         import os
         import json
-        print("loading pretrained@@@@@")
+        rank_print("loading pretrained@@@@@")
         # Check for different checkpoint formats
         safetensors_path = os.path.join(pretrained_model_name_or_path, "model.safetensors")
         safetensors_index_path = os.path.join(pretrained_model_name_or_path, "model.safetensors.index.json")
@@ -514,7 +516,7 @@ class VLA(PreTrainedModel):
         state_dict = {}
         if os.path.exists(safetensors_index_path):
             # Handle sharded safetensors
-            print(f"Loading sharded safetensors using index: {safetensors_index_path}")
+            rank_print(f"Loading sharded safetensors using index: {safetensors_index_path}")
             
             with open(safetensors_index_path, 'r') as f:
                 index = json.load(f)
@@ -522,32 +524,32 @@ class VLA(PreTrainedModel):
             # Load each shard
             for shard_file in set(index["weight_map"].values()):
                 shard_path = os.path.join(pretrained_model_name_or_path, shard_file)
-                print(f"Loading shard: {shard_path}")
+                rank_print(f"Loading shard: {shard_path}")
                 shard_state_dict = load_file(shard_path)
                 state_dict.update(shard_state_dict)
                 
         elif os.path.exists(safetensors_path):
             # Handle single safetensors file
-            print(f"Loading weights from safetensors: {safetensors_path}")
+            rank_print(f"Loading weights from safetensors: {safetensors_path}")
             state_dict.update(load_file(safetensors_path))
         
         # Load config
-        print("loading config@@")
+        rank_print("loading config@@")
         config_path = os.path.join(pretrained_model_name_or_path, "config.json")
         with open(config_path, "r") as f:
             config_dict = json.load(f)
         config = VLAConfig(**config_dict)
-        print("loading model")
-        print("config.action_head_cfg", config.action_head_cfg)
+        rank_print("loading model")
+        rank_print("config.action_head_cfg", config.action_head_cfg)
         # Always disable defer_lora_injection
         # config.action_head_cfg is a dict, and defer_lora_injection is nested in config.action_head_cfg['config']
         if 'config' in config.action_head_cfg and isinstance(config.action_head_cfg['config'], dict):
             if 'defer_lora_injection' in config.action_head_cfg['config']:
                 config.action_head_cfg['config']['defer_lora_injection'] = False
-                print("config.action_head_cfg['config']['defer_lora_injection'] disabled (set to False)")
+                rank_print("config.action_head_cfg['config']['defer_lora_injection'] disabled (set to False)")
         elif 'defer_lora_injection' in config.action_head_cfg:
             config.action_head_cfg['defer_lora_injection'] = False
-            print("config.action_head_cfg['defer_lora_injection'] disabled (set to False)")
+            rank_print("config.action_head_cfg['defer_lora_injection'] disabled (set to False)")
 
         # Instantiate model
         model = cls(config)
@@ -555,7 +557,7 @@ class VLA(PreTrainedModel):
         # Remove .base_layer from keys (e.g., 'action_head.model.base_model.model.blocks.19.self_attn.v.base_layer.bias' -> 'action_head.model.base_model.model.blocks.19.self_attn.v.bias')
         has_base_layer = any(".base_layer." in key for key in state_dict.keys())
         if has_base_layer:
-            print("Removing '.base_layer' from state dict keys")
+            rank_print("Removing '.base_layer' from state dict keys")
             new_state_dict = {}
             for k, v in state_dict.items():
                 new_k = k.replace(".base_layer.", ".")
@@ -565,13 +567,13 @@ class VLA(PreTrainedModel):
         missing_keys, unexpected_keys = model.load_state_dict(state_dict, strict=False)
             
         if missing_keys:
-            print(f"Missing keys when loading pretrained weights: {missing_keys}")
+            rank_print(f"Missing keys when loading pretrained weights: {missing_keys}")
         if unexpected_keys:
-            print(f"Unexpected keys when loading pretrained weights: {unexpected_keys}")
+            rank_print(f"Unexpected keys when loading pretrained weights: {unexpected_keys}")
         
-        print("Successfully loaded pretrained weights")
+        rank_print("Successfully loaded pretrained weights")
 
-        print(f"{cls}\n")
+        rank_print(f"{cls}\n")
         return model
 
     def post_initialize(self):

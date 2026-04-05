@@ -42,10 +42,12 @@ def initialize_model_parallel(
 
         for ranks in context_ranks:
             context_group = torch.distributed.new_group(ranks=ranks, backend="nccl")
-            _CONTEXT_PARALLEL_NCCL_COMM = PyNcclCommunicator(context_group)
 
             if rank in ranks:
                 _CONTEXT_PARALLEL_GROUP = context_group
+
+        assert _CONTEXT_PARALLEL_GROUP is not None
+        _CONTEXT_PARALLEL_NCCL_COMM = PyNcclCommunicator(_CONTEXT_PARALLEL_GROUP)
 
     if cfg_model_parallel_size > 1:
         cfg_ranks = [

@@ -43,6 +43,8 @@ class HuggingfaceTokenizer:
         self.clean = clean
 
         # init tokenizer
+        if "umt5-xxl" in name:
+            name = "/mnt/project_rlinf/liyanghao/data/models/DreamZero-DROID/google/umt5-xxl"
         self.tokenizer = AutoTokenizer.from_pretrained(name, local_files_only=True, **kwargs)
         self.vocab_size = self.tokenizer.vocab_size
 

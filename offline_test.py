@@ -6,6 +6,7 @@ import time
 import torch
 import tyro
 import datetime
+import sys
 
 from groot.vla.model.n1_5.sim_policy import GrootSimPolicy
 from groot.vla.data.schema import EmbodimentTag
@@ -19,6 +20,8 @@ from test_client_AR import load_camera_frames, build_frame_schedule, _make_obs_f
 from groot.vla.distributed.parallel_state import initialize_model_parallel
 
 logger = logging.getLogger(__name__)
+
+logging.basicConfig(level=logging.INFO, stream=sys.stdout)
 
 if os.environ.get("DISABLE_TORCH_COMPILE", "0") == "1":
     import torch._dynamo

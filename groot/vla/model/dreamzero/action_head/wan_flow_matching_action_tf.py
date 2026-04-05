@@ -48,6 +48,7 @@ from groot.vla.model.dreamzero.modules.vram_management import enable_vram_manage
 from groot.vla.model.dreamzero.modules.wan_video_text_encoder import T5RelativeEmbedding, T5LayerNorm
 from groot.vla.model.dreamzero.modules.flow_unipc_multistep_scheduler import FlowUniPCMultistepScheduler
 
+from groot.vla.distributed import parallel_state
 
 KVCacheType: TypeAlias = torch.Tensor
 
@@ -148,6 +149,12 @@ class WANPolicyHeadConfig(PretrainedConfig):
         for key, value in kwargs.items():
             setattr(self, key, value)
 
+def rank_print(*args, **kwargs):
+    if torch.distributed.is_initialized():
+        if torch.distributed.get_rank() == 0:
+            print(*args, **kwargs)
+    else:
+        print(*args, **kwargs)
 
 class WANPolicyHead(ActionHead):
     config_class = WANPolicyHeadConfig
@@ -269,7 +276,7 @@ class WANPolicyHead(ActionHead):
 
                 if os.path.exists(safetensors_index_path):
                     # Handle sharded safetensors
-                    print(f"Loading sharded safetensors using index: {safetensors_index_path}")
+                    rank_print(f"Loading sharded safetensors using index: {safetensors_index_path}")
 
                     with open(safetensors_index_path, 'r') as f:
                         index = json.load(f)
@@ -277,13 +284,13 @@ class WANPolicyHead(ActionHead):
                     # Load each shard
                     for shard_file in set(index["weight_map"].values()):
                         shard_path = os.path.join(dit_dir, shard_file)
-                        print(f"Loading shard: {shard_path}")
+                        rank_print(f"Loading shard: {shard_path}")
                         shard_state_dict = load_file(shard_path)
                         state_dict.update(shard_state_dict)
 
                 elif os.path.exists(safetensors_path):
                     # Handle single safetensors file
-                    print(f"Loading weights from safetensors: {safetensors_path}")
+                    rank_print(f"Loading weights from safetensors: {safetensors_path}")
                     state_dict = load_file(safetensors_path)
 
                 else:
@@ -292,13 +299,13 @@ class WANPolicyHead(ActionHead):
                 missing_keys, unexpected_keys = self.model.load_state_dict(state_dict, strict=False)
 
                 if missing_keys:
-                    print(f"Missing keys when loading pretrained weights: {missing_keys}")
+                    rank_print(f"Missing keys when loading pretrained weights: {missing_keys}")
                 if unexpected_keys:
-                    print(f"Unexpected keys when loading pretrained weights: {unexpected_keys}")
+                    rank_print(f"Unexpected keys when loading pretrained weights: {unexpected_keys}")
 
-                print("Successfully loaded pretrained weights")
+                rank_print("Successfully loaded pretrained weights")
         else:
-            print("Skipping individual component loading (loading from full pretrained model)")
+            rank_print("Skipping individual component loading (loading from full pretrained model)")
         self.beta_dist = Beta(config.noise_beta_alpha, config.noise_beta_beta)
         # Video noise Beta distribution (biased towards high noise levels when enabled)
         self.video_beta_dist = Beta(config.video_noise_beta_alpha, config.video_noise_beta_beta)
@@ -308,7 +315,7 @@ class WANPolicyHead(ActionHead):
         self.config = config
         self._noise_logged = False
         self.defer_lora_injection = config.defer_lora_injection
-        print("defer_lora_injection@@", self.defer_lora_injection)
+        rank_print("defer_lora_injection@@", self.defer_lora_injection)
         self.set_trainable_parameters(config.tune_projector, config.tune_diffusion_model)
 
     def set_trainable_parameters(self, tune_projector: bool, tune_diffusion_model: bool):
@@ -318,18 +325,18 @@ class WANPolicyHead(ActionHead):
             p.requires_grad = True
         if not tune_diffusion_model:
             self.model.requires_grad_(False)
-        print(f"Tune action head projector: {self.tune_projector}")
-        print(f"Tune action head diffusion model: {self.tune_diffusion_model}")
+        rank_print(f"Tune action head projector: {self.tune_projector}")
+        rank_print(f"Tune action head diffusion model: {self.tune_diffusion_model}")
         # Check if any parameters are still trainable. If not, print a warning.
         if not tune_projector and not tune_diffusion_model:
             for name, p in self.named_parameters():
                 if p.requires_grad:
-                    print(f"Action head trainable parameter: {name}")
+                    rank_print(f"Action head trainable parameter: {name}")
         if not any(p.requires_grad for p in self.parameters()):
-            print("Warning: No action head trainable parameters found.")
+            rank_print("Warning: No action head trainable parameters found.")
 
         if self.train_architecture == "lora" and not self.defer_lora_injection:
-            print("Adding LoRA to model")
+            rank_print("Adding LoRA to model")
             for p in self.parameters():
                 p.requires_grad = False
             self.model = self.add_lora_to_model(
@@ -343,7 +350,7 @@ class WANPolicyHead(ActionHead):
             self.model.action_encoder.requires_grad_(True)
             self.model.action_decoder.requires_grad_(True)
         elif self.train_architecture == "lora" and self.defer_lora_injection:
-            print("Deferring LoRA injection until after pretrained weights are loaded")
+            rank_print("Deferring LoRA injection until after pretrained weights are loaded")
         else:
             self.print_trainable_params()
 
@@ -366,8 +373,8 @@ class WANPolicyHead(ActionHead):
                 trainable_params.append(name)
                 trainable_total += param.numel()
                 
-        print(f"Total parameters in diffusion model: {total_params:,}")
-        print(f"Trainable parameters in diffusion model: {trainable_total:,}")
+        rank_print(f"Total parameters in diffusion model: {total_params:,}")
+        rank_print(f"Trainable parameters in diffusion model: {trainable_total:,}")
         # print(trainable_params)
 
 
@@ -377,7 +384,7 @@ class WANPolicyHead(ActionHead):
         This should be called when defer_lora_injection=True.
         """
         if self.train_architecture == "lora":
-            print("Injecting LoRA after loading pretrained weights")
+            rank_print("Injecting LoRA after loading pretrained weights")
             for p in self.parameters():
                 p.requires_grad = False
             self.model = self.add_lora_to_model(
@@ -398,7 +405,7 @@ class WANPolicyHead(ActionHead):
             self.vae.requires_grad_(False)
             self.print_trainable_params()
         else:
-            print("LoRA injection not needed (train_architecture != 'lora')")
+            rank_print("LoRA injection not needed (train_architecture != 'lora')")
 
     def set_frozen_modules_to_eval_mode(self):
         """
@@ -446,26 +453,26 @@ class WANPolicyHead(ActionHead):
                 model = getattr(self, model_name)
                 if model is not None:
                     if hasattr(model, "vram_management_enabled") and model.vram_management_enabled:
-                        print("offloadd")
+                        rank_print("offloadd")
                         for module in model.modules():
                             if hasattr(module, "offload"):
                                 # print("offload", module)
                                 module.offload()
                     else:
-                        print("tocpu")
+                        rank_print("tocpu")
                         model.cpu()
         # load the needed models to device
         for model_name in loadmodel_names:
             model = getattr(self, model_name)
             if model is not None:
                 if hasattr(model, "vram_management_enabled") and model.vram_management_enabled:
-                    print("onload")
+                    rank_print("onload")
                     for module in model.modules():
                         if hasattr(module, "onload"):
                             # print("onload", module)
                             module.onload()
                 else:
-                    print("togpu")
+                    rank_print("togpu")
                     model.to(self._device)
         # fresh the cuda cache
         torch.cuda.empty_cache()
@@ -603,7 +610,7 @@ class WANPolicyHead(ActionHead):
         videos = data["images"]
 
         videos = rearrange(videos, "b t h w c -> b c t h w")
-        print("videos", videos.shape)
+        rank_print("videos", videos.shape)
         
 
         if videos.dtype == torch.uint8:
@@ -838,6 +845,7 @@ class WANPolicyHead(ActionHead):
                     kv_cache=kv_cache,
                 )
             else:
+                enable_context_parallel = parallel_state.get_context_parallel_size() > 1
                 obs_noise_pred, action_noise_pred, updated_kv_caches = self.model(
                     noisy_input,
                     timestep,
@@ -852,6 +860,7 @@ class WANPolicyHead(ActionHead):
                     kv_cache=kv_cache,
                     crossattn_cache=crossattn_cache,
                     current_start_frame=kv_cache_metadata["start_frame"],
+                    enable_context_parallel=enable_context_parallel,
                 )
                 if kv_cache_metadata["update_kv_cache"]:
                     for block_index, updated_kv_cache in enumerate(updated_kv_caches):
@@ -872,16 +881,19 @@ class WANPolicyHead(ActionHead):
             return predictions
 
         assert len(predictions) == 1
+        cfg_rank = parallel_state.get_cfg_parallel_rank()
+        cfg_group = parallel_state.get_cfg_parallel_group()
+        cfg_size = parallel_state.get_cfg_parallel_size()
         my_predictions = list(predictions[0])
 
         other_predictions = [torch.empty_like(pred) for pred in my_predictions]
 
         send_ops = [
-            dist.P2POp(op=dist.isend, tensor=pred, group_peer=(self.ip_rank + 1) % self.ip_size, group=self.ip_group)
+            dist.P2POp(op=dist.isend, tensor=pred, group_peer=(cfg_rank + 1) % cfg_size, group=cfg_group)
             for pred in my_predictions
         ]
         recv_ops = [
-            dist.P2POp(op=dist.irecv, tensor=other_pred, group_peer=(self.ip_rank + 1) % self.ip_size, group=self.ip_group)
+            dist.P2POp(op=dist.irecv, tensor=other_pred, group_peer=(cfg_rank + 1) % cfg_size, group=cfg_group)
             for other_pred in other_predictions
         ]
         ops = send_ops + recv_ops
@@ -892,9 +904,9 @@ class WANPolicyHead(ActionHead):
             req.wait()
         torch.cuda.nvtx.range_pop()
 
-        output_predictions: list[tuple[torch.Tensor, torch.Tensor] | None] = [None for _ in range(self.ip_size)]
-        output_predictions[self.ip_rank] = tuple(my_predictions)
-        output_predictions[(self.ip_rank + 1) % self.ip_size] = tuple(other_predictions)
+        output_predictions: list[tuple[torch.Tensor, torch.Tensor] | None] = [None for _ in range(cfg_size)]
+        output_predictions[cfg_rank] = tuple(my_predictions)
+        output_predictions[(cfg_rank + 1) % cfg_size] = tuple(other_predictions)
         assert all(isinstance(pred, tuple) for pred in output_predictions)
         return cast(list[tuple[torch.Tensor, torch.Tensor]], output_predictions)
     
@@ -1014,12 +1026,11 @@ class WANPolicyHead(ActionHead):
 
         if latent_video is not None and self.current_start_frame != 0:
             image = latent_video
-            if self.ip_rank == 0:
-                print("image shape@@", image.shape)
+            rank_print("image shape@@", image.shape)
         elif self.current_start_frame != 0:
             # this is for real world execution
             if (videos.shape[2] - 1) // 4 == self.num_frame_per_block:
-                print("no further action")
+                rank_print("no further action")
             elif videos.shape[2] // 4 != self.num_frame_per_block:
                 # Repeating videos along dim 2.
                 repeat_factor = self.num_frame_per_block // (videos.shape[2] // 4)
@@ -1157,8 +1168,7 @@ class WANPolicyHead(ActionHead):
             sigma_max = sample_scheduler.sigmas[0].item()
             sample_scheduler.sigmas = sample_scheduler.sigmas * (sigma_max - video_final_noise) / sigma_max + video_final_noise
             sample_scheduler.timesteps = (sample_scheduler.sigmas[:-1] * 1000).to(torch.int64)
-            if self.ip_rank == 0:
-                print(f"Decoupled inference: video sigmas {sigma_max:.3f} -> {sample_scheduler.sigmas[-1].item():.3f}")
+            rank_print(f"Decoupled inference: video sigmas {sigma_max:.3f} -> {sample_scheduler.sigmas[-1].item():.3f}")
 
         start_diffusion_events = [torch.cuda.Event(enable_timing=True) for _ in sample_scheduler.timesteps]
         end_diffusion_events = [torch.cuda.Event(enable_timing=True) for _ in sample_scheduler.timesteps]
@@ -1266,15 +1276,14 @@ class WANPolicyHead(ActionHead):
         diffusion_time = sum(diffusion_times) / 1000
         scheduler_time = total_time - kv_creation_time - diffusion_time - text_encoder_time - image_encoder_time - vae_time
 
-        if self.ip_rank == 0:
-            print(f"Time taken: Total {total_time:.2f} seconds, "
-                  f"Text Encoder {text_encoder_time:.2f} seconds, "
-                  f"Image Encoder {image_encoder_time:.2f} seconds, "
-                  f"VAE {vae_time:.2f} seconds, "
-                  f"KV Cache Creation {kv_creation_time:.2f} seconds, "
-                  f"Diffusion {diffusion_time:.2f} seconds, "
-                  f"DIT Compute Steps {dit_compute_steps} steps, "
-                  f"Scheduler {scheduler_time:.2f} seconds")
+        rank_print(f"Time taken: Total {total_time:.2f} seconds, "
+                   f"Text Encoder {text_encoder_time:.2f} seconds, "
+                   f"Image Encoder {image_encoder_time:.2f} seconds, "
+                   f"VAE {vae_time:.2f} seconds, "
+                   f"KV Cache Creation {kv_creation_time:.2f} seconds, "
+                   f"Diffusion {diffusion_time:.2f} seconds, "
+                   f"DIT Compute Steps {dit_compute_steps} steps, "
+                   f"Scheduler {scheduler_time:.2f} seconds")
 
         return BatchFeature(data={"action_pred": latents_action, "video_pred": output.transpose(1, 2)})
     
@@ -1291,7 +1300,7 @@ class WANPolicyHead(ActionHead):
 
     def post_initialize(self):
         # Move models to the cuda device and set the dtype to bfloat16.
-        print("Moving models to the cuda device and setting the dtype to bfloat16.")
+        rank_print("Moving models to the cuda device and setting the dtype to bfloat16.")
         self.model.to(device=self._device, dtype=torch.bfloat16)
         self.text_encoder.to(device=self._device, dtype=torch.bfloat16)
         self.image_encoder.to(device=self._device, dtype=torch.bfloat16)
@@ -1302,7 +1311,7 @@ class WANPolicyHead(ActionHead):
 
         # Torch compile the modules.
         if not ENABLE_TENSORRT:
-            print("Torch compiling the Wan, TextEncoder, ImageEncoder, and VAE modules.")
+            rank_print("Torch compiling the Wan, TextEncoder, ImageEncoder, and VAE modules.")
 
             self.model._forward_blocks = torch.compile(
                 mode="reduce-overhead", fullgraph=True, dynamic=False,
@@ -1322,7 +1331,7 @@ class WANPolicyHead(ActionHead):
         
         self.trt_engine = None
         if LOAD_TRT_ENGINE is not None:
-            print(f"Loading TRT engine from {LOAD_TRT_ENGINE}")
+            rank_print(f"Loading TRT engine from {LOAD_TRT_ENGINE}")
             import groot.control.main.vla.tensorrt_utils as trt_utils
             model_path = LOAD_TRT_ENGINE
             self.trt_engine = trt_utils.load_tensorrt_engine(model_path, model_type="ar_14B")

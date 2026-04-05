@@ -24,6 +24,8 @@ import torch
 import math
 import torch.distributed as dist
 import os
+from groot.vla.distributed.utils import shard_context_parallel_sequence, gather_full_context_parallel_tensor, remove_redundant_action_register, shard_context_parallel_time_embedding, flatten_dim_cp_into_sequence
+from groot.vla.distributed.parallel_state import get_context_parallel_size
 
 ENABLE_TENSORRT = os.getenv("ENABLE_TENSORRT", "False").lower() == "true"
 DISABLE_TORCH_COMPILE = os.getenv("DISABLE_TORCH_COMPILE", "0") == "1"
@@ -794,6 +796,7 @@ class CausalWanSelfAttention(nn.Module):
         kv_cache: torch.Tensor | None = None,
         current_start_frame: int = 0,
         is_tf: bool = True,
+        enable_context_parallel: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         r"""
         Args:
@@ -1034,6 +1037,19 @@ class CausalWanSelfAttention(nn.Module):
             if DISABLE_TORCH_COMPILE:
                 torch.cuda.nvtx.range_pop()
 
+            if enable_context_parallel:
+                # after gather, k/v shape is [cp_size, batch, seq_len, num_heads, head_dim]
+                # this seq_len is the seq_len with action register
+                roped_key = gather_full_context_parallel_tensor(roped_key)
+                v = gather_full_context_parallel_tensor(v)
+                if action_register_length is not None:
+                    roped_key = remove_redundant_action_register(roped_key, action_register_length)
+                    v = remove_redundant_action_register(v, action_register_length)
+                else:
+                    roped_key = flatten_dim_cp_into_sequence(roped_key)
+                    v = flatten_dim_cp_into_sequence(v)
+
+
             # split roped_query and roped_action_query (the last action_register_length tokens)
             roped_action_query: torch.Tensor | None = None
             roped_action_key: torch.Tensor | None = None
@@ -1049,10 +1065,6 @@ class CausalWanSelfAttention(nn.Module):
                 assert roped_action_query is not None
                 assert roped_action_key is not None
                 assert action_v is not None
-
-            num_new_tokens = roped_query.shape[1]
-            assert roped_key.shape[1] == num_new_tokens
-            assert v.shape[1] == num_new_tokens
 
             # If we are using local attention and the current KV cache size is larger
             # than the local attention size, we need to truncate the KV cache
@@ -1157,6 +1169,7 @@ class CausalWanAttentionBlock(nn.Module):
         crossattn_cache: torch.Tensor | None = None,
         current_start_frame: int = 0,
         is_tf: bool = True,
+        enable_context_parallel: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         r"""
         Args:
@@ -1178,6 +1191,7 @@ class CausalWanAttentionBlock(nn.Module):
             kv_cache=kv_cache,
             is_tf=is_tf,
             current_start_frame=current_start_frame,
+            enable_context_parallel=enable_context_parallel,
         )
         if DISABLE_TORCH_COMPILE:
             torch.cuda.nvtx.range_pop()
@@ -1715,11 +1729,18 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         state: torch.Tensor | None,
         kv_cache: list[torch.Tensor],
         current_start_frame: int,
+        enable_context_parallel: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor | None, list[torch.Tensor]]:
         r"""
         Forward pass through the diffusion model blocks.
         """
         x = x.flatten(start_dim=2).transpose(1, 2)
+
+        if enable_context_parallel:
+            x, freqs = shard_context_parallel_sequence(x, freqs)
+            cp_seq_len = x.shape[1]
+        else:
+            cp_seq_len = seq_len
 
         B = x.shape[0]
         F = timestep.shape[1]
@@ -1754,6 +1775,8 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         e0 = self.time_projection(e)
         e0 = e0.unflatten(dim=2, sizes=(6, self.dim))
 
+        if enable_context_parallel:
+            e0 = shard_context_parallel_time_embedding(e0, cp_seq_len, action_register_length)
         # context
         context = self.text_embedding(context)
         
@@ -1773,22 +1796,26 @@ class CausalWanModel(ModelMixin, ConfigMixin):
                 action_register_length=action_register_length,
                 kv_cache=kv_cache[block_index],
                 current_start_frame=current_start_frame,
+                enable_context_parallel=enable_context_parallel,
             )
             updated_kv_caches.append(updated_kv_cache)
 
         if action is not None:
-            action_noise_pred = x[:, seq_len: seq_len + action_length]
+            action_noise_pred = x[:, cp_seq_len:cp_seq_len + action_length]
             action_noise_pred = self.action_decoder(action_noise_pred, embodiment_id)
         else:
             action_noise_pred = None
 
         # Build a tensor that contains only video tokens per sample with length = max(video_lens)
-        x_video = x[:, :seq_len]
-        e_video = e[:, :seq_len]
+        x_video = x[:, :cp_seq_len]
+        e_video = e[:, :cp_seq_len]
 
         # Unpatchify video-only tokens
         x_video = self.head(x_video, e_video.unsqueeze(2))
 
+        if enable_context_parallel:
+            x_video = gather_full_context_parallel_tensor(x_video)
+            x_video = flatten_dim_cp_into_sequence(x_video)
         return x_video, action_noise_pred, updated_kv_caches
 
 
@@ -1888,6 +1915,7 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         timestep_action=None,
         state=None,
         embodiment_id=None,
+        enable_context_parallel: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor | None, list[torch.Tensor]]:
         r"""
         Run the diffusion model with kv caching.
@@ -1937,6 +1965,9 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         )
 
         torch.cuda.nvtx.range_push("forward_blocks")
+        if enable_context_parallel:
+            cp_size = get_context_parallel_size()
+            assert seq_len % cp_size == 0, f"seq_len {seq_len} must be divisible by cp_size {cp_size} when enable_context_parallel is True"
         x_video, action_noise_pred, updated_kv_caches = self._forward_blocks(
             x=x,
             seq_len=seq_len,
@@ -1950,6 +1981,7 @@ class CausalWanModel(ModelMixin, ConfigMixin):
             state=state,
             kv_cache=kv_cache,
             current_start_frame=current_start_frame,
+            enable_context_parallel=enable_context_parallel,
         )
         torch.cuda.nvtx.range_pop()
 
